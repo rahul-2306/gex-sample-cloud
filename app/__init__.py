@@ -6,6 +6,7 @@ from .config import load_config, using_default_secrets
 from .db import close_db, init_db
 from .security import install_security
 from .seed import seed_if_empty
+from .storage import download_database
 
 
 def create_app(overrides=None):
@@ -14,13 +15,19 @@ def create_app(overrides=None):
     cfg = load_config()
     if overrides:
         cfg.update(overrides)
+
     app.config.update(cfg)
     app.secret_key = cfg["FLASK_SECRET_KEY"]
     app.teardown_appcontext(close_db)
 
     install_security(app)
 
+    # Restore the persisted SQLite database from Cloud Storage
+    # before initializing the database schema.
+    download_database(app.config["DB_PATH"])
+
     from .routes import api, dashboard, health, sync, webhook
+
     for module in (health, sync, webhook, api, dashboard):
         app.register_blueprint(module.bp)
 
@@ -29,7 +36,9 @@ def create_app(overrides=None):
 
     if using_default_secrets(cfg):
         app.logger.warning(
-            "Running with DEFAULT dev secrets. Set SYNC_API_KEY and "
-            "FLASK_SECRET_KEY via Secret Manager before deploying to production."
+            "Running with DEFAULT dev secrets. "
+            "Set SYNC_API_KEY and FLASK_SECRET_KEY via Secret Manager "
+            "before deploying to production."
         )
+
     return app

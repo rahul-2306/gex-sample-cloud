@@ -1,0 +1,66 @@
+name: Build and Deploy to Cloud Run
+
+on:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+  id-token: write
+
+env:
+  PROJECT_ID: ${{ secrets.GCP_PROJECT_ID }}
+  REGION: ${{ secrets.GCP_REGION }}
+  REPOSITORY: gex-sample-repo
+  SERVICE: gex-sample-cloud
+  IMAGE: gex-sample-cloud
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Authenticate to Google Cloud
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ secrets.WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ secrets.SERVICE_ACCOUNT }}
+
+      - name: Setup Google Cloud SDK
+        uses: google-github-actions/setup-gcloud@v2
+
+      - name: Configure Docker
+        run: |
+          gcloud auth configure-docker ${REGION}-docker.pkg.dev --quiet
+
+      - name: Build Docker image
+        run: |
+          IMAGE_URI=${REGION}-docker.pkg.dev/${PROJECT_ID}/${REPOSITORY}/${IMAGE}:${GITHUB_SHA}
+
+          docker build -t ${IMAGE_URI} .
+          echo "IMAGE_URI=${IMAGE_URI}" >> $GITHUB_ENV
+
+      - name: Push Docker image
+        run: |
+          docker push ${IMAGE_URI}
+
+      - name: Deploy to Cloud Run
+        run: |
+          gcloud run deploy ${SERVICE} \
+            --image=${IMAGE_URI} \
+            --region=${REGION} \
+            --platform=managed \
+            --service-account=gex-runtime-sa@${PROJECT_ID}.iam.gserviceaccount.com \
+            --max-instances=1 \
+            --set-env-vars=DB_BUCKET=gex-sample-rahul-gex-db,DB_OBJECT=sample.db \
+            --set-secrets=SYNC_API_KEY=SYNC_API_KEY:latest,FLASK_SECRET_KEY=FLASK_SECRET_KEY:latest,WEBHOOK_SECRET=WEBHOOK_SECRET:latest \
+            --quiet
+
+      - name: Show deployed image
+        run: |
+          echo "Deployed image:"
+          echo "${IMAGE_URI}"
